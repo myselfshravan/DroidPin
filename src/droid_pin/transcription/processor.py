@@ -1,16 +1,17 @@
 """Transcription orchestration."""
 
+from __future__ import annotations
+
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 from ..audio.chunker import AudioChunk, AudioChunker
 from ..audio.extractor import AudioExtractor
+from ..config import settings
 from .client import GroqWhisperClient, TranscriptionResult
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
@@ -23,8 +24,10 @@ class ProcessingResult:
     total_duration_ms: int = 0
     chunk_count: int = 1
     segments: list = field(default_factory=list)
+    words: list = field(default_factory=list)
     source_file: str = ""
     was_video: bool = False
+    model: str = ""
 
 
 class TranscriptionProcessor:
@@ -35,8 +38,7 @@ class TranscriptionProcessor:
         api_key: str | None = None,
         progress_callback: Callable[[int, int, str], None] | None = None,
     ) -> None:
-        """
-        Initialize the transcription processor.
+        """Initialize the transcription processor.
 
         Args:
             api_key: Groq API key.
@@ -50,15 +52,12 @@ class TranscriptionProcessor:
 
     def _report_progress(self, current: int, total: int, message: str) -> None:
         """Report progress if callback is set."""
-        logger.info(f"[{current}/{total}] {message}")
+        logger.info("[%s/%s] %s", current, total, message)
         if self.progress_callback:
             self.progress_callback(current, total, message)
 
-    def _combine_transcriptions(
-        self,
-        results: list[TranscriptionResult],
-        chunks: list[AudioChunk],
-    ) -> str:
+    @staticmethod
+    def _combine_transcriptions(results: list[TranscriptionResult]) -> str:
         """Combine chunk transcriptions."""
         texts = [r.text.strip() for r in results if r.text]
         return " ".join(texts)
@@ -66,28 +65,41 @@ class TranscriptionProcessor:
     def process(
         self,
         file_path: Path,
+        preset_name: str | None = None,
+        model: str | None = None,
         language: str | None = None,
+        temperature: float | None = None,
         prompt: str | None = None,
     ) -> ProcessingResult:
-        """
-        Process audio or video file for transcription.
+        """Process an audio or video file for transcription.
 
         Args:
             file_path: Path to audio or video file.
+            preset_name: Config preset name (overrides model/language/temperature defaults).
+            model: Explicit model id (overrides preset model).
             language: ISO-639-1 language code (optional).
+            temperature: Sampling temperature (optional).
             prompt: Context prompt for transcription.
 
         Returns:
             ProcessingResult with combined transcription.
         """
-        logger.info(f"Starting processing: {file_path.name}")
+        # Resolve the effective model/language/temperature from preset + overrides.
+        resolved_model, preset_language, preset_temperature = settings.transcription.resolve(
+            preset_name
+        )
+        model = model or resolved_model
+        language = language if language is not None else preset_language
+        temperature = temperature if temperature is not None else preset_temperature
+
+        logger.info("Starting processing: %s (model=%s)", file_path.name, model)
         audio_path = file_path
         was_video = False
         temp_audio_path: Path | None = None
         chunks: list[AudioChunk] = []
 
         try:
-            # Step 1: Extract audio if video
+            # Step 1: extract audio if video.
             if self.extractor.is_video_file(file_path):
                 self._report_progress(0, 100, "Extracting audio from video...")
                 audio_path = self.extractor.extract(file_path)
@@ -95,10 +107,9 @@ class TranscriptionProcessor:
                 was_video = True
                 self._report_progress(10, 100, "Audio extracted")
 
-            # Step 2: Chunk audio if needed
+            # Step 2: chunk audio if needed.
             self._report_progress(15, 100, "Loading and analyzing audio file...")
 
-            # Pass a callback to show chunking progress in UI
             def chunk_progress(msg: str) -> None:
                 self._report_progress(15, 100, msg)
 
@@ -106,7 +117,7 @@ class TranscriptionProcessor:
             chunk_count = len(chunks)
             self._report_progress(20, 100, f"Ready to transcribe {chunk_count} chunk(s)")
 
-            # Step 3: Transcribe each chunk
+            # Step 3: transcribe each chunk.
             results: list[TranscriptionResult] = []
             for i, chunk in enumerate(chunks):
                 progress = 20 + int(((i + 1) / chunk_count) * 70)
@@ -116,29 +127,33 @@ class TranscriptionProcessor:
                     f"Transcribing chunk {i + 1}/{chunk_count}...",
                 )
 
-                logger.info(f"Sending chunk {i + 1} to Groq API: {chunk.path.name}")
+                logger.info("Sending chunk %d to Groq API: %s", i + 1, chunk.path.name)
                 result = self.client.transcribe(
                     audio_path=chunk.path,
+                    model=model,
                     language=language,
+                    temperature=temperature,
                     prompt=prompt,
                 )
-                logger.info(f"Chunk {i + 1} transcribed: {len(result.text)} chars")
+                logger.info("Chunk %d transcribed: %d chars", i + 1, len(result.text))
                 results.append(result)
 
-            # Step 4: Combine results
+            # Step 4: combine results.
             self._report_progress(95, 100, "Combining transcriptions...")
-            combined_text = self._combine_transcriptions(results, chunks)
+            combined_text = self._combine_transcriptions(results)
 
-            # Aggregate metadata
             total_duration = sum(c.duration_ms for c in chunks)
             detected_language = results[0].language if results else None
-            all_segments = []
+            all_segments: list = []
+            all_words: list = []
             for result in results:
                 if result.segments:
                     all_segments.extend(result.segments)
+                if result.words:
+                    all_words.extend(result.words)
 
             self._report_progress(100, 100, "Transcription complete!")
-            logger.info(f"Processing complete: {len(combined_text)} chars total")
+            logger.info("Processing complete: %d chars total", len(combined_text))
 
             return ProcessingResult(
                 text=combined_text,
@@ -146,16 +161,18 @@ class TranscriptionProcessor:
                 total_duration_ms=total_duration,
                 chunk_count=chunk_count,
                 segments=all_segments,
+                words=all_words,
                 source_file=file_path.name,
                 was_video=was_video,
+                model=model,
             )
 
         except Exception as e:
-            logger.error(f"Processing failed: {e}", exc_info=True)
+            logger.error("Processing failed: %s", e, exc_info=True)
             raise
 
         finally:
-            # Cleanup temporary files
+            # Cleanup temporary files.
             logger.info("Cleaning up temporary files...")
             self.chunker.cleanup_chunks(chunks)
             if temp_audio_path:

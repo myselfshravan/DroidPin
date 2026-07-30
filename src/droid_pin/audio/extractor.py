@@ -1,5 +1,7 @@
 """Extract audio from video files."""
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from moviepy import VideoFileClip
@@ -13,25 +15,16 @@ class AudioExtractor:
     SUPPORTED_VIDEO_FORMATS = settings.files.video_extensions
 
     def __init__(self, output_dir: Path | None = None) -> None:
-        """
-        Initialize the audio extractor.
+        """Initialize the audio extractor.
 
         Args:
-            output_dir: Directory for extracted audio files. Defaults to temp_dir.
+            output_dir: Directory for extracted audio files. Defaults to the project tmp dir.
         """
-        self.output_dir = output_dir or settings.temp_dir
+        self.output_dir = output_dir or settings.storage.tmp_dir
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def is_video_file(self, file_path: Path) -> bool:
-        """
-        Check if file is a supported video format.
-
-        Args:
-            file_path: Path to the file to check.
-
-        Returns:
-            True if file is a supported video format.
-        """
+        """Check if file is a supported video format."""
         return file_path.suffix.lower() in self.SUPPORTED_VIDEO_FORMATS
 
     def extract(
@@ -40,8 +33,7 @@ class AudioExtractor:
         output_format: str = "mp3",
         sample_rate: int | None = None,
     ) -> Path:
-        """
-        Extract audio from video file.
+        """Extract audio from a video file.
 
         Args:
             video_path: Path to video file.
@@ -80,11 +72,6 @@ class AudioExtractor:
                 video_clip.close()
 
     def cleanup(self, file_path: Path) -> None:
-        """
-        Remove temporary file.
-
-        Args:
-            file_path: Path to the file to remove.
-        """
+        """Remove a temporary file."""
         if file_path.exists():
             file_path.unlink()

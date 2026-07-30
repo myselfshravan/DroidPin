@@ -1,20 +1,20 @@
 """Reusable Streamlit UI components."""
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import streamlit as st
 
 from ..config import settings
+from ..transcription.exporters import SUPPORTED_FORMATS, render
 from ..transcription.processor import ProcessingResult
 
 
 def file_uploader() -> Path | None:
-    """
-    File uploader component for audio/video files.
+    """File uploader component for audio/video files.
 
     Returns:
-        Path to temporary file, or None if no file uploaded.
+        Path to the uploaded file in the project tmp dir, or None.
     """
     all_extensions = [ext.lstrip(".") for ext in settings.files.all_extensions]
 
@@ -27,26 +27,43 @@ def file_uploader() -> Path | None:
     if uploaded_file is None:
         return None
 
-    # Save to temporary file (required for pydub/moviepy)
-    temp_dir = settings.temp_dir
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    # Persist to the project tmp dir (pydub/moviepy need a real file path).
+    tmp_dir = settings.storage.tmp_dir
+    tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    temp_path = temp_dir / uploaded_file.name
-    with open(temp_path, "wb") as f:
+    tmp_path = tmp_dir / uploaded_file.name
+    with open(tmp_path, "wb") as f:
         f.write(uploaded_file.getbuffer())
 
-    return temp_path
+    return tmp_path
 
 
 def transcription_options() -> dict:
-    """
-    Sidebar options for transcription configuration.
+    """Sidebar options for transcription configuration.
 
     Returns:
-        Dict with language and prompt options.
+        Dict with preset, language, prompt, and temperature selections.
     """
+    presets = settings.transcription.presets
+    preset_names = [p.name for p in presets]
+    default_index = (
+        preset_names.index(settings.transcription.default_preset)
+        if settings.transcription.default_preset in preset_names
+        else 0
+    )
+
     with st.sidebar:
         st.header("Options")
+
+        preset_name = st.selectbox(
+            "Model preset",
+            options=preset_names,
+            index=default_index,
+            format_func=lambda name: (
+                f"{name} ({next((p.model for p in presets if p.name == name), name)})"
+            ),
+            help="Choose a model preset. Add/edit presets in config.yaml.",
+        )
 
         language = st.selectbox(
             "Language",
@@ -61,37 +78,50 @@ def transcription_options() -> dict:
             help="Provide context for better transcription accuracy",
         )
 
-        st.divider()
+        temperature = st.slider(
+            "Temperature",
+            min_value=0.0,
+            max_value=1.0,
+            value=float(settings.transcription.temperature),
+            step=0.1,
+            help="0 = deterministic, higher = more varied",
+        )
 
-        st.caption("Model: whisper-large-v3")
+        st.divider()
+        st.caption(f"Default preset: **{settings.transcription.default_preset}**")
         st.caption(f"Max chunk size: {settings.audio.max_chunk_size_mb}MB")
+        st.caption(f"Data dir: `{settings.storage.data_root}`")
 
     return {
+        "preset": preset_name,
         "language": language,
         "prompt": prompt if prompt else None,
+        "temperature": temperature,
     }
 
 
-def progress_indicator() -> tuple[Callable[[int, int, str], None], st.delta_generator.DeltaGenerator, st.delta_generator.DeltaGenerator]:
-    """
-    Create a progress indicator that can be updated.
+def progress_indicator() -> tuple[
+    Callable[[int, int, str], None],
+    st.delta_generator.DeltaGenerator,
+    st.delta_generator.DeltaGenerator,
+]:
+    """Create a progress indicator that can be updated.
 
     Returns:
         Tuple of (update_function, progress_bar, status_text).
     """
-    progress_bar = st.progress(0)
+    progress_bar = st.progress(0, text="Starting...")
     status_text = st.empty()
 
     def update(current: int, total: int, message: str) -> None:
-        progress_bar.progress(current / total)
+        progress_bar.progress(current / total, text=message)
         status_text.text(message)
 
     return update, progress_bar, status_text
 
 
 def display_result(result: ProcessingResult) -> None:
-    """
-    Display transcription result with formatting.
+    """Display a transcription result with metadata and export buttons.
 
     Args:
         result: The processing result to display.
@@ -111,6 +141,8 @@ def display_result(result: ProcessingResult) -> None:
     with col3:
         st.metric("Language", (result.language or "N/A").upper())
 
+    st.caption(f"Model: `{result.model}`")
+
     # Transcription text
     st.subheader("Transcription")
     st.text_area(
@@ -120,10 +152,17 @@ def display_result(result: ProcessingResult) -> None:
         label_visibility="collapsed",
     )
 
-    # Download button
-    st.download_button(
-        label="Download Transcription",
-        data=result.text,
-        file_name=f"{Path(result.source_file).stem}_transcription.txt",
-        mime="text/plain",
-    )
+    # Export buttons (one per format)
+    st.markdown("**Export**")
+    export_cols = st.columns(len(SUPPORTED_FORMATS))
+    base_name = Path(result.source_file or "transcription").stem
+    for col, fmt in zip(export_cols, SUPPORTED_FORMATS, strict=False):
+        with col:
+            content, ext = render(result, fmt)
+            st.download_button(
+                label=fmt.upper(),
+                data=content,
+                file_name=f"{base_name}{ext}",
+                mime="application/octet-stream",
+                key=f"export_{fmt}_{base_name}",
+            )

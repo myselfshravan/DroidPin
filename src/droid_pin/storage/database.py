@@ -6,7 +6,6 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 from ..config import settings
 
@@ -20,12 +19,12 @@ class TranscriptionRecord:
     id: int
     filename: str
     text: str
-    language: Optional[str]
+    language: str | None
     duration_ms: int
     chunk_count: int
     created_at: datetime
-    file_hash: Optional[str] = None
-    segments: Optional[list] = None
+    file_hash: str | None = None
+    segments: list | None = None
 
     @property
     def duration_formatted(self) -> str:
@@ -46,17 +45,17 @@ class TranscriptionRecord:
 class TranscriptionDB:
     """SQLite database for transcription storage."""
 
-    def __init__(self, db_path: Optional[Path] = None) -> None:
+    def __init__(self, db_path: Path | None = None) -> None:
         """
         Initialize the database.
 
         Args:
-            db_path: Path to SQLite database file. Defaults to ~/.droid-pin/transcriptions.db
+            db_path: Path to SQLite database file. Defaults to the project-local
+                data directory (``<project>/data/db/transcriptions.db``).
         """
         if db_path is None:
-            db_dir = Path.home() / ".droid-pin"
-            db_dir.mkdir(parents=True, exist_ok=True)
-            db_path = db_dir / "transcriptions.db"
+            settings.storage.ensure_dirs()
+            db_path = settings.storage.db_path
 
         self.db_path = db_path
         self._init_db()
@@ -90,11 +89,11 @@ class TranscriptionDB:
         self,
         filename: str,
         text: str,
-        language: Optional[str] = None,
+        language: str | None = None,
         duration_ms: int = 0,
         chunk_count: int = 1,
-        file_hash: Optional[str] = None,
-        segments: Optional[list] = None,
+        file_hash: str | None = None,
+        segments: list | None = None,
     ) -> int:
         """
         Save a transcription to the database.
@@ -127,7 +126,7 @@ class TranscriptionDB:
             logger.info(f"Saved transcription #{record_id}: {filename}")
             return record_id
 
-    def get(self, record_id: int) -> Optional[TranscriptionRecord]:
+    def get(self, record_id: int) -> TranscriptionRecord | None:
         """
         Get a transcription by ID.
 

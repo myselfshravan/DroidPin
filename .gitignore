@@ -4,10 +4,22 @@ __pycache__/
 build/
 dist/
 wheels/
-*.egg-info
+*.egg-info/
 
 # Virtual environments
-.venv
+.venv/
 
-# Environment variable files
+# Environment / secrets (NON-secret config lives in config.yaml and IS committed)
 .env
+
+# Tool caches
+.ruff_cache/
+.pytest_cache/
+
+# Project data (database, scratch audio, exports) — all runtime-generated
+data/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

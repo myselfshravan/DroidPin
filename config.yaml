@@ -1,0 +1,47 @@
+# ---------------------------------------------------------------------------
+# droid-pin runtime configuration (NON-SECRET).
+#
+# Secrets do NOT belong here. Put your Groq API key in `.env`:
+#     GROQ_API_KEY=gsk_...
+#
+# Override this file's location with the DROID_PIN_CONFIG env var if needed.
+# ---------------------------------------------------------------------------
+
+app:
+  log_level: INFO          # DEBUG | INFO | WARNING | ERROR
+
+# All persistent data lives under storage.data_dir, resolved relative to the
+# project root (so it is project-local, never /tmp or your home directory).
+storage:
+  data_dir: data
+  subdirs:
+    db: db                 # SQLite database
+    tmp: tmp               # audio extraction / chunking scratch space
+    exports: exports       # CLI / bulk export output
+
+audio:
+  max_chunk_size_mb: 15.0  # Groq free tier is 25 MB; 15 MB keeps a safety margin
+  sample_rate: 16000       # optimal for Whisper
+  channels: 1              # mono
+  export_format: mp3
+  chunk_duration_min: 5    # split long audio into N-minute chunks before sending
+
+files:
+  audio_extensions: [".mp3", ".wav", ".m4a", ".flac", ".ogg", ".webm"]
+  video_extensions: [".mp4", ".webm", ".mkv", ".avi", ".mov", ".wmv"]
+
+transcription:
+  default_preset: turbo
+  response_format: verbose_json   # json | text | verbose_json (verbose_json enables segments/exporters)
+  temperature: 0.0
+  language: null                  # null = auto-detect
+  max_retries: 3
+  retry_delay: 1.0                # base seconds for exponential backoff
+  presets:
+    - name: large-v3
+      model: whisper-large-v3
+    - name: turbo
+      model: whisper-large-v3-turbo
+    - name: large-v3-en
+      model: whisper-large-v3
+      language: en

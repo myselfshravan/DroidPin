@@ -1,7 +1,11 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "droid-pin"
-version = "0.1.0"
-description = "Audio/Video transcription using Groq Whisper API"
+version = "0.2.0"
+description = "Audio/Video transcription using the Groq Whisper API"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -12,7 +16,37 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "audioop-lts>=0.2.1",
     "watchdog>=6.0.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
 ]
 
 [project.scripts]
-droid-pin = "main:main"
+# `droid-pin` is the single entry point: `droid-pin ui`, `droid-pin transcribe`, ...
+droid-pin = "droid_pin.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/droid_pin"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/droid_pin"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/droid_pin/ui/*" = ["E501"]  # Streamlit layouts often run long
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"

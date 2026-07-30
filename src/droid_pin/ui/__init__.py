@@ -1,6 +1,5 @@
 """UI modules."""
 
-from . import components
-from . import pages
+from . import components, pages
 
 __all__ = ["components", "pages"]

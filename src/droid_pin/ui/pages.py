@@ -10,22 +10,23 @@ from . import components
 
 def main_page() -> None:
     """Main transcription page with tabs for transcribe and history."""
-    st.title("Audio/Video Transcription")
-    st.markdown("Powered by Groq Whisper API (whisper-large-v3)")
+    st.title("🎙️ Droid-Pin Transcription")
+    st.markdown(
+        f"Powered by Groq Whisper — default model `{settings.transcription.default_preset}`"
+    )
 
-    # Validate configuration
+    # Validate configuration.
     errors = settings.validate()
     if errors:
         for error in errors:
             st.error(error)
-        st.info("Please set the GROQ_API_KEY environment variable and restart.")
-        st.code("export GROQ_API_KEY=your_api_key_here", language="bash")
+        st.info("Create a `.env` file with your Groq key (see `.env.example`) and restart.")
         return
 
-    # Initialize database
+    # Initialize database (creates the project-local data dir on first run).
     db = TranscriptionDB()
 
-    # Create tabs
+    # Create tabs.
     tab_transcribe, tab_history = st.tabs(["Transcribe", "History"])
 
     with tab_transcribe:
@@ -37,21 +38,17 @@ def main_page() -> None:
 
 def _transcribe_tab(db: TranscriptionDB) -> None:
     """Transcription tab content."""
-    # Sidebar options
     options = components.transcription_options()
 
-    # File upload
     file_path = components.file_uploader()
 
     if file_path is None:
         st.info("Upload an audio or video file to get started")
         return
 
-    # Show file info
     file_size_mb = file_path.stat().st_size / (1024 * 1024)
     st.info(f"File: {file_path.name} ({file_size_mb:.2f} MB)")
 
-    # Transcribe button
     if st.button("Transcribe", type="primary", use_container_width=True):
         progress_update, progress_bar, status_text = components.progress_indicator()
 
@@ -60,15 +57,16 @@ def _transcribe_tab(db: TranscriptionDB) -> None:
 
             result = processor.process(
                 file_path=file_path,
+                preset_name=options["preset"],
                 language=options["language"],
+                temperature=options["temperature"],
                 prompt=options["prompt"],
             )
 
-            # Clear progress indicators
             progress_bar.empty()
             status_text.empty()
 
-            # Save to database
+            # Persist to the database.
             record_id = db.save(
                 filename=result.source_file,
                 text=result.text,
@@ -79,21 +77,21 @@ def _transcribe_tab(db: TranscriptionDB) -> None:
             )
             st.success(f"Transcription saved to local database (ID: {record_id})")
 
-            # Display result
             components.display_result(result)
 
         except Exception as e:
+            progress_bar.empty()
+            status_text.empty()
             st.error(f"Transcription failed: {e!s}")
 
         finally:
-            # Cleanup uploaded file
+            # Clean up the uploaded scratch file (DB retains the transcription).
             if file_path.exists():
                 file_path.unlink()
 
 
 def _history_tab(db: TranscriptionDB) -> None:
     """History tab content."""
-    # Stats
     stats = db.get_stats()
     col1, col2, col3 = st.columns(3)
     with col1:
@@ -102,12 +100,10 @@ def _history_tab(db: TranscriptionDB) -> None:
         hours = stats["total_duration_ms"] / (1000 * 60 * 60)
         st.metric("Total Audio", f"{hours:.1f} hours")
     with col3:
-        chars = stats["total_chars"]
-        st.metric("Total Characters", f"{chars:,}")
+        st.metric("Total Characters", f"{stats['total_chars']:,}")
 
     st.divider()
 
-    # Search
     search_query = st.text_input("Search transcriptions", placeholder="Enter keywords...")
 
     if search_query:
@@ -121,12 +117,11 @@ def _history_tab(db: TranscriptionDB) -> None:
         st.info("No transcriptions yet. Upload a file to get started!")
         return
 
-    # Display records
     for record in records:
         with st.expander(
-            f"**{record.filename}** - {record.duration_formatted} - {record.created_at.strftime('%Y-%m-%d %H:%M')}"
+            f"**{record.filename}** - {record.duration_formatted} - "
+            f"{record.created_at.strftime('%Y-%m-%d %H:%M')}"
         ):
-            # Metadata row
             meta_col1, meta_col2, meta_col3 = st.columns(3)
             with meta_col1:
                 st.caption(f"Language: {(record.language or 'N/A').upper()}")
@@ -135,7 +130,6 @@ def _history_tab(db: TranscriptionDB) -> None:
             with meta_col3:
                 st.caption(f"ID: {record.id}")
 
-            # Text preview
             st.text_area(
                 "Transcription",
                 value=record.text,
@@ -144,7 +138,6 @@ def _history_tab(db: TranscriptionDB) -> None:
                 label_visibility="collapsed",
             )
 
-            # Action buttons
             btn_col1, btn_col2, btn_col3 = st.columns(3)
             with btn_col1:
                 st.download_button(
