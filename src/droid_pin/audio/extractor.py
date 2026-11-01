@@ -61,7 +61,6 @@ class AudioExtractor:
                 fps=sample_rate,
                 nbytes=2,  # 16-bit audio
                 codec="libmp3lame" if output_format == "mp3" else None,
-                verbose=False,
                 logger=None,
             )
 
