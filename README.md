@@ -1,13 +1,64 @@
 # droid-pin
 
-Audio/video transcription powered by the **Groq Whisper API**. Use it through a
-**web UI** or a **headless CLI**, with model presets and TXT/JSON/SRT/VTT export.
+**Drop in an hour of audio or video, get a timestamped transcript in under a minute: Groq Whisper speed, from a web UI or one terminal command.**
 
-- 🎙️ Transcribe audio **and** video (audio is extracted automatically)
-- 🧩 Large files are auto-chunked to stay under Groq's size limit
-- ⚙️ Configurable via `config.yaml` (params) + `.env` (secrets)
-- 🏷️ Export to **TXT / JSON / SRT / VTT**
-- 💾 All data stored locally inside the project (`./data/`), never `/tmp`
+[![CI](https://github.com/myselfshravan/DroidPin/actions/workflows/ci.yml/badge.svg)](https://github.com/myselfshravan/DroidPin/actions/workflows/ci.yml)
+![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
+![Groq Whisper](https://img.shields.io/badge/Groq-whisper--large--v3-orange)
+
+droid-pin turns any recording (a podcast, a meeting, a lecture, a screen capture) into
+clean text and ready-to-use subtitles. It pulls the audio out of video, slices long files
+into API-sized chunks, fans them through Groq's Whisper at LPU speed, and stitches the
+result back into one transcript on the original timeline, with SRT/VTT captions that line
+up to the second.
+
+## What it does
+
+- 🎙️ **Audio and video in.** MP3, WAV, M4A, FLAC, OGG, WebM, MP4, MKV, MOV, AVI: video is demuxed to audio automatically.
+- 🧩 **No file-size ceiling.** Long recordings are cut into 5-minute chunks (and split again if a chunk is still too big) to stay under Groq's upload limit.
+- ⏱️ **One continuous timeline.** Segment and word timestamps from every chunk are shifted back onto the source file, so captions for minute 47 say minute 47.
+- 🏷️ **Export anywhere.** TXT, JSON, SRT and VTT, from the UI or the CLI.
+- 💾 **Searchable history.** Every transcript lands in a local SQLite DB you can `history` and `search` from the terminal.
+- ⚙️ **Presets, not flags.** Model presets live in `config.yaml`; add one and it shows up in the UI dropdown and as `-m <name>` in the CLI.
+
+## Why it's cool
+
+Groq runs Whisper large-v3 at hundreds of times real time, but the API caps uploads and
+times every request from zero. droid-pin removes both limits: you hand it a 2-hour MKV,
+it hands back one transcript and subtitles that are correct end to end. Same engine
+behind a point-and-click Streamlit app and a scriptable CLI, so it fits a quick one-off
+and a batch job alike.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Audio / video file] --> B{Video?}
+    B -- yes --> C[moviepy: extract audio]
+    B -- no --> D
+    C --> D[pydub: chunk to 5 min / under 15 MB]
+    D --> E[Groq Whisper API<br/>retries + backoff]
+    E --> F[Stitch: shift each chunk's<br/>timestamps by its offset]
+    F --> G[(SQLite history)]
+    F --> H[TXT / JSON / SRT / VTT]
+    G --> I[Streamlit UI]
+    G --> J[CLI: history / search]
+```
+
+## Quickstart
+
+```bash
+git clone https://github.com/myselfshravan/DroidPin.git droid-pin && cd droid-pin
+make setup                       # checks ffmpeg + uv, installs deps, creates .env
+echo "GROQ_API_KEY=gsk_..." > .env   # key from https://console.groq.com/keys
+uv run droid-pin transcribe talk.mp4 -f srt   # -> data/exports/talk.srt
+make run                         # or open the web UI at http://localhost:8501
+```
+
+## Tech stack
+
+Python 3.13 · [Groq](https://groq.com) Whisper (`whisper-large-v3`, `whisper-large-v3-turbo`) ·
+Streamlit · pydub + ffmpeg · moviepy · SQLite · uv · ruff · pytest · GitHub Actions
 
 ---
 
@@ -164,5 +215,6 @@ droid-pin/
 │   ├── transcription/         # Groq client, processor, exporters
 │   ├── storage/               # SQLite persistence
 │   └── ui/                    # Streamlit app, pages, components
-└── tests/                     # exporters + storage tests
+├── tools/export_whispertxt.py # backup export of saved transcripts
+└── tests/                     # exporters, storage, timestamp stitching
 ```
