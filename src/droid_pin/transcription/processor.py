@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -55,6 +56,34 @@ class TranscriptionProcessor:
         logger.info("[%s/%s] %s", current, total, message)
         if self.progress_callback:
             self.progress_callback(current, total, message)
+
+    @staticmethod
+    def _shift_timestamps(items: list | None, offset_s: float) -> list:
+        """Move chunk-relative segment/word timestamps onto the source file's timeline.
+
+        Whisper times every chunk from zero, so without this a 3-chunk file's SRT/VTT
+        restarts at 00:00:00 twice. Dicts are shifted in a copy; objects keep their
+        ``start``/``end`` attributes updated on a shallow copy.
+        """
+        if not items:
+            return []
+        if not offset_s:
+            return list(items)
+        shifted = []
+        for item in items:
+            if isinstance(item, dict):
+                item = dict(item)
+                for key in ("start", "end"):
+                    if item.get(key) is not None:
+                        item[key] = float(item[key]) + offset_s
+            else:
+                item = copy.copy(item)
+                for key in ("start", "end"):
+                    value = getattr(item, key, None)
+                    if value is not None:
+                        setattr(item, key, float(value) + offset_s)
+            shifted.append(item)
+        return shifted
 
     @staticmethod
     def _combine_transcriptions(results: list[TranscriptionResult]) -> str:
@@ -146,11 +175,10 @@ class TranscriptionProcessor:
             detected_language = results[0].language if results else None
             all_segments: list = []
             all_words: list = []
-            for result in results:
-                if result.segments:
-                    all_segments.extend(result.segments)
-                if result.words:
-                    all_words.extend(result.words)
+            for chunk, result in zip(chunks, results, strict=True):
+                offset_s = chunk.start_ms / 1000
+                all_segments.extend(self._shift_timestamps(result.segments, offset_s))
+                all_words.extend(self._shift_timestamps(result.words, offset_s))
 
             self._report_progress(100, 100, "Transcription complete!")
             logger.info("Processing complete: %d chars total", len(combined_text))
